@@ -4,20 +4,23 @@ WAVEGUIDE//LAB  -  GUI server for the TE_mn rectangular waveguide project.
 Physics is done here in Python (reusing te_fields() from te_waveguide.py);
 the browser only animates the returned phasors as Re{F e^{j w t}}.
 
-Run:  python server.py        then open  http://localhost:8000
+Run locally:  python server.py   ->  http://localhost:8765
+Deployed:     the host sets PORT; the server then listens on 0.0.0.0:$PORT.
 Needs only numpy (standard-library HTTP server, no Flask).
 """
 import json
 import os
 import webbrowser
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 import numpy as np
 
 from te_waveguide import te_fields, C0, MU0, EPS0
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+DEPLOYED = "PORT" in os.environ                    # cloud hosts (Render, HF, Railway) set PORT
 PORT = int(os.environ.get("PORT", 8765))
+HOST = "0.0.0.0" if DEPLOYED else "127.0.0.1"
 
 
 def pack(F):
@@ -119,25 +122,37 @@ def compute(p):
     return res
 
 
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kw):
-        super().__init__(*args, directory=HERE, **kw)
+class Handler(BaseHTTPRequestHandler):
+    def send_body(self, code, data, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):           # only the page is public, not the source files
+            with open(os.path.join(HERE, "index.html"), "rb") as fh:
+                self.send_body(200, fh.read(), "text/html; charset=utf-8")
+        elif path == "/health":                     # used by the host to check the app is alive
+            self.send_body(200, b"ok", "text/plain")
+        else:
+            self.send_error(404)
 
     def do_POST(self):
         if self.path != "/api/compute":
             self.send_error(404)
             return
         try:
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            length = int(self.headers.get("Content-Length", 0))
+            if length > 10_000:                     # inputs are tiny; refuse oversized requests
+                raise ValueError("request too large")
+            body = json.loads(self.rfile.read(length))
             out, code = compute(body), 200
         except Exception as e:                       # report bad input to the UI
             out, code = {"error": str(e)}, 400
-        data = json.dumps(out).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        self.send_body(code, json.dumps(out).encode(), "application/json")
 
     def log_message(self, *args):
         pass
@@ -145,7 +160,8 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     url = f"http://localhost:{PORT}"
-    print(f"WAVEGUIDE//LAB running at {url}  (Ctrl+C to stop)")
-    if not os.environ.get("NO_BROWSER"):
+    print(f"WAVEGUIDE//LAB listening on {HOST}:{PORT}" + ("" if DEPLOYED else f"  ->  open {url}") +
+          "  (Ctrl+C to stop)", flush=True)
+    if not DEPLOYED and not os.environ.get("NO_BROWSER"):
         webbrowser.open(url)
-    HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

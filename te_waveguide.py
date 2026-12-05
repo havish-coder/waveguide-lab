@@ -17,7 +17,6 @@ beta = sqrt(w^2 mu eps - kc^2),  fc = kc / (2 pi sqrt(mu eps)).
 Plots show the real (instantaneous, t = 0) fields.
 """
 import numpy as np
-import matplotlib.pyplot as plt
 
 C0 = 299792458.0
 MU0 = 4e-7 * np.pi
@@ -43,6 +42,7 @@ def te_fields(x, y, z, a, b, m, n, beta, w, mu, kx, ky, kc2):
 
 
 def main():
+    import matplotlib.pyplot as plt   # only the standalone script plots; the web server needs numpy only
     print("=== TE_mn mode in a rectangular waveguide ===")
     a = ask("Width a (m)", 0.02286)      # WR-90 default
     b = ask("Height b (m)", 0.01016)
